@@ -25,6 +25,13 @@ async function post(text) {
   return postRaw(JSON.stringify({ text }));
 }
 
+test("serves the homepage when the URL has query parameters", async () => {
+  const response = await fetch(`${baseUrl}/?utm_source=regression-test`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^text\/html/);
+  assert.match(await response.text(), /Разбор входящих заявок/);
+});
+
 test("returns a valid response for all supported topics", async (t) => {
   for (const [text, expected] of [
     ["Где моя доставка?", "delivery"],

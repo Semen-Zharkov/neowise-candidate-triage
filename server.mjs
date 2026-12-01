@@ -47,12 +47,13 @@ async function handleTriage(request, response) {
 }
 
 export const server = createServer(async (request, response) => {
-  if (request.method === "GET" && request.url === "/") {
+  const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+  if (request.method === "GET" && pathname === "/") {
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     response.end(html);
     return;
   }
-  if (request.method !== "POST" || request.url !== "/api/triage") {
+  if (request.method !== "POST" || pathname !== "/api/triage") {
     return json(response, 404, { status: "not_found" });
   }
   await handleTriage(request, response);
