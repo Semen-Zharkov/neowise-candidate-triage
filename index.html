@@ -3,33 +3,110 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Входящие заявки</title>
+  <title>Разбор входящих заявок — Neowise</title>
   <style>
-    body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
-    textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
-    button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #172033; background: #f4f6fa; }
+    * { box-sizing: border-box; }
+    body { max-width: 48rem; margin: 0 auto; padding: clamp(1rem, 5vw, 3rem) 1rem; }
+    main { background: white; border: 1px solid #e1e6ef; border-radius: 1rem; padding: clamp(1.25rem, 5vw, 2.25rem); box-shadow: 0 12px 36px #1720330c; }
+    h1 { margin: 0 0 .35rem; font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.2; }
+    .intro { margin: 0 0 1.5rem; color: #596579; }
+    label, h2 { font-weight: 650; }
+    textarea { display: block; width: 100%; min-height: 9rem; resize: vertical; margin: .5rem 0 1rem; padding: .8rem; border: 1px solid #b9c3d2; border-radius: .55rem; font: inherit; color: inherit; }
+    textarea:focus-visible, button:focus-visible { outline: 3px solid #8ab5ff; outline-offset: 2px; }
+    button { border: 0; border-radius: .55rem; background: #245bd6; color: white; padding: .7rem 1.1rem; font: inherit; font-weight: 650; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    #result { margin-top: 1.5rem; }
+    #status { min-height: 1.5rem; margin: 0; color: #43516a; }
+    .card { margin-top: 1rem; padding: 1rem; border-radius: .65rem; background: #f4f7fc; border: 1px solid #e1e7f0; }
+    h2 { margin: 0 0 .35rem; font-size: 1rem; }
+    .card p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
-  <h1>Входящие заявки</h1>
-  <form>
-    <label for="message">Текст заявки</label>
-    <textarea id="message" rows="4"></textarea>
-    <button type="submit">Разобрать заявку</button>
-  </form>
-  <pre id="result" aria-live="polite"></pre>
+  <main>
+    <h1>Разбор входящих заявок</h1>
+    <p class="intro">AI предложит тему и черновик ответа. Решение об отправке остаётся за менеджером.</p>
+    <form>
+      <label for="message">Текст заявки</label>
+      <textarea id="message" name="text" rows="5" required aria-describedby="status"></textarea>
+      <button type="submit">Разобрать заявку</button>
+    </form>
+    <section id="result" aria-live="polite" aria-atomic="true">
+      <p id="status" role="status"></p>
+      <div id="details" hidden>
+        <div class="card"><h2>Тема заявки</h2><p id="topic"></p></div>
+        <div class="card"><h2>Черновик ответа</h2><p id="draft"></p></div>
+      </div>
+    </section>
+  </main>
   <script type="module">
     const form = document.querySelector("form");
-    const result = document.querySelector("#result");
+    const input = document.querySelector("#message");
+    const button = form.querySelector("button");
+    const status = document.querySelector("#status");
+    const details = document.querySelector("#details");
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+    const topicNames = { delivery: "Доставка", pricing: "Стоимость", other: "Другой вопрос" };
+    let requestId = 0;
+    let activeController;
+
+    function clearResult() {
+      details.hidden = true;
+      topic.textContent = "";
+      draft.textContent = "";
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      const id = ++requestId;
+      activeController?.abort();
+      activeController = null;
+      clearResult();
+      if (!input.value.trim()) {
+        status.textContent = "Введите текст заявки.";
+        input.focus();
+        return;
+      }
+
+      const controller = new AbortController();
+      activeController = controller;
+      button.disabled = true;
+      status.textContent = "Разбираем заявку…";
+      try {
+        const response = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: input.value }),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("API request failed");
+        const data = await response.json();
+        if (id !== requestId) return;
+        if (data?.status === "ready" && topicNames[data.topic] && typeof data.draft === "string" && data.draft.trim()) {
+          topic.textContent = topicNames[data.topic];
+          draft.textContent = data.draft.trim();
+          details.hidden = false;
+          status.textContent = "Черновик готов. Проверьте его перед отправкой клиенту.";
+        } else if (data?.status === "manual_review" && data.topic === null && data.draft === null) {
+          status.textContent = "Не удалось подготовить надёжный ответ. Разберите заявку вручную.";
+        } else {
+          throw new Error("Unexpected API response");
+        }
+      } catch (error) {
+        if (id !== requestId) return;
+        clearResult();
+        status.textContent = error.name === "AbortError"
+          ? "Запрос отменён. Повторите разбор заявки."
+          : "Не удалось связаться с сервисом. Попробуйте ещё раз или разберите заявку вручную.";
+      } finally {
+        if (id === requestId) {
+          button.disabled = false;
+          activeController = null;
+        }
+      }
     });
   </script>
 </body>
